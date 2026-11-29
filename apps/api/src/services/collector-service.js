@@ -198,7 +198,7 @@ export async function executeCollectorCommand(db, operation, rawPayload, { thumb
       if (!Number.isInteger(payload.limit) || payload.limit < 1 || payload.limit > MAX_IDS) {
         throw new RangeError(`limit must be between 1 and ${MAX_IDS}.`);
       }
-      if (typeof payload.keyword !== 'string' || payload.keyword.trim().length === 0 || payload.keyword.length > 80) {
+      if (typeof payload.keyword !== 'string' || payload.keyword.trim().length === 0 || payload.keyword.length > 400) {
         throw new TypeError('keyword must be a non-empty string of at most 80 characters.');
       }
       return { posts: await repository.getPendingInspection(postIds, payload.limit, payload.keyword) };

@@ -22,7 +22,7 @@ export const CATALOG_ORDERS = Object.freeze({
   shortest: { column: 'a.duration_ms', direction: 'ASC', byDuration: true },
 });
 
-export async function listCatalogItems(db, { limit, cursor, query, order = 'recent' }) {
+export async function listCatalogItems(db, { limit, cursor, query, order = 'recent', hideOpened = false }) {
   const sort = CATALOG_ORDERS[order];
   if (!sort) throw new RangeError('Unknown catalog order.');
   const comparison = sort.direction === 'ASC' ? '>' : '<';
@@ -39,6 +39,8 @@ export async function listCatalogItems(db, { limit, cursor, query, order = 'rece
   const now = new Date().toISOString();
   const conditions = ["a.status IN ('stored', 'clicked')", 'a.uploaded_at IS NOT NULL', 'a.expires_at > ?'];
   const bindings = [now];
+  // Keeps the partial-index predicate above and only adds a narrower one, so the index stays usable.
+  if (hideOpened) conditions.push("a.status = 'stored'", 'a.first_clicked_at IS NULL');
 
   if (normalizedQuery) {
     conditions.push(`(
@@ -245,4 +247,20 @@ export async function requestEarlyDeletion(db, id, now = new Date().toISOString(
       AND expires_at > ?
   `).bind(now, now, id, now).run();
   return Number(result?.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Expire every video currently in the catalog at once (one statement). The
+ * regular retention sweep then removes the MEGA files and rows, exactly as for a
+ * single early deletion. Returns how many videos were scheduled.
+ */
+export async function requestDeleteAll(db, now = new Date().toISOString()) {
+  const result = await db.prepare(`
+    UPDATE video_assets
+    SET expires_at = ?, updated_at = ?
+    WHERE status IN ('stored', 'clicked')
+      AND uploaded_at IS NOT NULL
+      AND expires_at > ?
+  `).bind(now, now, now).run();
+  return Number(result?.meta?.changes ?? 0);
 }

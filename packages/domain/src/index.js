@@ -1,5 +1,5 @@
 export { normalizeText, normalizeTag } from './normalization.js';
-export { matchesSingleKeyword, matchesKeywordRules } from './keywords.js';
+export { matchesSingleKeyword, matchesKeywordRules, matchesAnyKeyword, parseKeywordList, keywordListKey, MAX_KEYWORD_TERMS } from './keywords.js';
 export {
   DURATION_STATUS,
   evaluateDuration,

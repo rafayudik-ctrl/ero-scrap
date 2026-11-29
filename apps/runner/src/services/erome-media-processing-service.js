@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { assertCopyAuthorized } from '../../../../packages/config/src/security.js';
 import { APP_CONFIG } from '../../../../packages/config/src/app.js';
 import { loadSearchKeyword } from '../../../../packages/config/src/keyword-file.js';
-import { matchesSingleKeyword } from '../../../../packages/domain/src/keywords.js';
+import { matchesAnyKeyword } from '../../../../packages/domain/src/keywords.js';
 import { parseAlbumPage } from '../../../../packages/source-erome/src/album-parser.js';
 
 const SAFE_ERROR_CODE = /^[a-z0-9_-]{1,80}$/u;
@@ -126,7 +126,7 @@ export class EromeMediaProcessingService {
         const html = await this.#source.fetchAlbum(job.canonicalUrl);
         const inspectedAt = this.#now().toISOString();
         const album = parseAlbumPage(html, job.canonicalUrl, { inspectedAt });
-        if (!matchesSingleKeyword({ title: album.title, tags: album.tags.map((tag) => tag.name), keyword })) {
+        if (!matchesAnyKeyword({ title: album.title, tags: album.tags.map((tag) => tag.name), keyword })) {
           throw Object.assign(new Error('The post no longer matches the configured keyword.'), { code: 'keyword_no_longer_matches' });
         }
         const media = album.videos.find((item) => item.sourceVideoId === job.sourceVideoId);

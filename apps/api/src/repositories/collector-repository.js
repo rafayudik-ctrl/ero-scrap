@@ -1,4 +1,5 @@
 import { normalizeText, normalizeTag } from '../../../../packages/domain/src/normalization.js';
+import { matchesAnyKeyword } from '../../../../packages/domain/src/keywords.js';
 import { APP_CONFIG } from '../../../../packages/config/src/app.js';
 import { MAX_LISTING_PAGES, MAX_LISTED_POSTS } from '../../../../packages/config/src/scan-pages.js';
 
@@ -183,7 +184,6 @@ export class CollectorRepository {
     if (ids.length === 0) return [];
 
     const safeLimit = Math.min(ids.length, 160, Math.max(1, Number.isInteger(limit) ? limit : 160));
-    const normalizedKeyword = normalizeText(keyword);
     const rows = [];
 
     // D1 allows at most 100 bound parameters per statement. Chunk IDs rather
@@ -200,8 +200,8 @@ export class CollectorRepository {
     }
 
     rows.sort((left, right) => {
-      const leftTitleMatch = normalizeText(left.title).includes(normalizedKeyword) ? 0 : 1;
-      const rightTitleMatch = normalizeText(right.title).includes(normalizedKeyword) ? 0 : 1;
+      const leftTitleMatch = matchesAnyKeyword({ title: left.title, keyword }) ? 0 : 1;
+      const rightTitleMatch = matchesAnyKeyword({ title: right.title, keyword }) ? 0 : 1;
       if (leftTitleMatch !== rightTitleMatch) return leftTitleMatch - rightTitleMatch;
       const dateOrder = String(right.discovered_at).localeCompare(String(left.discovered_at));
       return dateOrder || String(left.id).localeCompare(String(right.id));

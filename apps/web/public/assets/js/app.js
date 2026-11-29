@@ -1,4 +1,4 @@
-import { getCatalogPage, getSystemStatus, getOpenActionUrl, resolveApiAssetUrl, login, logout, deleteCatalogItem } from './api.js';
+import { getCatalogPage, getSystemStatus, getOpenActionUrl, resolveApiAssetUrl, login, logout, deleteCatalogItem, deleteAllCatalogItems } from './api.js';
 
 const ORDERS = new Set(['recent', 'oldest', 'longest', 'shortest']);
 
@@ -9,6 +9,8 @@ const elements = {
   operationMode: document.querySelector('#operation-mode'),
   search: document.querySelector('#catalog-search'),
   order: document.querySelector('#catalog-order'),
+  hideOpened: document.querySelector('#hide-opened'),
+  deleteAll: document.querySelector('#delete-all'),
   resultCount: document.querySelector('#result-count'),
   lastScan: document.querySelector('#last-scan'),
   grid: document.querySelector('#catalog-grid'),
@@ -43,6 +45,7 @@ const state = {
   searchTimer: null,
   view: 'grid',
   order: 'recent',
+  hideOpened: false,
 };
 
 function setTheme(theme) {
@@ -266,6 +269,7 @@ async function loadCatalog({ append = false } = {}) {
       query: state.query,
       cursor: append ? state.cursor : null,
       order: state.order,
+      hideOpened: state.hideOpened,
       signal: controller.signal,
     });
 
@@ -282,7 +286,7 @@ async function loadCatalog({ append = false } = {}) {
 
     if (state.loadedCount === 0) {
       showEmptyState({
-        title: state.query ? 'Nenhum resultado encontrado.' : 'Sua biblioteca está vazia.',
+        title: state.query ? 'Nenhum resultado encontrado.' : (state.hideOpened ? 'Nenhum vídeo novo.' : 'Sua biblioteca está vazia.'),
         description: state.query
           ? 'Tente outro título ou termo. A busca considera os metadados disponíveis no catálogo.'
           : 'Quando houver vídeos autorizados e armazenados, eles aparecerão aqui com miniaturas, duração e acesso individual.',
@@ -399,6 +403,46 @@ function initializeOrder() {
   });
 }
 
+function initializeHideOpened() {
+  try { state.hideOpened = localStorage.getItem('ero-scrap-hide-opened') === '1'; } catch { /* Storage is optional. */ }
+  const sync = () => elements.hideOpened.setAttribute('aria-pressed', String(state.hideOpened));
+  sync();
+  elements.hideOpened.addEventListener('click', () => {
+    state.hideOpened = !state.hideOpened;
+    sync();
+    try { localStorage.setItem('ero-scrap-hide-opened', state.hideOpened ? '1' : '0'); } catch { /* Storage is optional. */ }
+    void loadCatalog();
+  });
+}
+
+async function onDeleteAll() {
+  const total = Number(elements.stored.textContent);
+  const count = Number.isFinite(total) && total > 0 ? `os ${total} vídeos` : 'todos os vídeos';
+  if (!window.confirm(`Apagar ${count} do catálogo agora? Os arquivos são removidos do MEGA em poucos minutos. Isso não pode ser desfeito.`)) return;
+  if ((window.prompt('Para confirmar, digite APAGAR') || '').trim().toUpperCase() !== 'APAGAR') {
+    elements.feedback.textContent = 'Nada foi apagado.';
+    return;
+  }
+  elements.deleteAll.disabled = true;
+  try {
+    const result = await deleteAllCatalogItems();
+    elements.grid.replaceChildren();
+    state.loadedCount = 0;
+    state.hasMore = false;
+    state.cursor = null;
+    elements.loadMore.hidden = true;
+    elements.resultCount.textContent = '0 itens';
+    elements.feedback.textContent = `${result?.data?.scheduled ?? 0} vídeos apagados.`;
+    showEmptyState({ title: 'Sua biblioteca está vazia.', description: 'Quando houver novos vídeos armazenados, eles aparecerão aqui.', eyebrow: 'Tudo pronto para começar' });
+    void loadStatus();
+  } catch (error) {
+    if (needsLogin(error)) { showLogin(true); return; }
+    elements.feedback.textContent = 'Não foi possível apagar agora. Tente novamente.';
+  } finally {
+    elements.deleteAll.disabled = false;
+  }
+}
+
 function initializeKeyboardShortcut() {
   const platform = navigator.userAgentData?.platform || navigator.platform || '';
   const isMac = platform.toUpperCase().includes('MAC');
@@ -421,6 +465,8 @@ function initialize() {
   });
   elements.search.addEventListener('input', onSearchInput);
   initializeOrder();
+  initializeHideOpened();
+  elements.deleteAll.addEventListener('click', () => void onDeleteAll());
   elements.loginForm.addEventListener('submit', onLoginSubmit);
   elements.logoutButton.addEventListener('click', onLogout);
   elements.loadMore.addEventListener('click', () => loadCatalog({ append: true }));

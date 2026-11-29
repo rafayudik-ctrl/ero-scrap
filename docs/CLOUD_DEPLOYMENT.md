@@ -461,3 +461,14 @@ O padrão agora é **4 páginas da aba New a cada 15 minutos** (mais leve que 2 
 - Para outro intervalo use minutos que dividam 60 por igual (10, 12, 15, 20, 30). Evite `*/8`: deixa um intervalo de 4 min na virada da hora.
 
 Com mais páginas, a primeira varredura depois de trocar a palavra-chave pode ter mais posts novos para inspecionar (limite de 160 por execução; o restante continua na próxima).
+
+## 22. Esconder vistos e Apagar tudo
+
+Na barra de ferramentas, ao lado de "Mais recentes":
+
+- **Esconder vistos** (liga/desliga): mostra só os vídeos que você ainda não abriu. Fica dourado quando ativo e lembra a escolha neste navegador. Não altera nada no servidor.
+- **Apagar tudo**: apaga todos os vídeos do catálogo. Pede confirmação e que você digite `APAGAR`. Eles somem do site na hora e os arquivos saem do MEGA nas próximas execuções (a mesma rotina do botão "Apagar" de cada vídeo, e a faxina de pastas vazias remove as pastas). Vídeos ainda em processamento não são afetados.
+
+## 23. Várias palavras-chave
+
+No secret `SEARCH_KEYWORD` (ou em `config/search-keyword.txt`) use vírgulas: `palavra1,palavra2,palavra3`. O vídeo entra se o título **ou** alguma tag contiver **qualquer** um dos termos (sem diferenciar maiúsculas e acentos). Limites: 10 termos, 80 caracteres cada, 400 no total. Ao mudar a lista, a varredura seguinte olha de novo os álbuns visíveis (até 160 por execução, o resto continua na seguinte); só reordenar não causa isso.

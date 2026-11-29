@@ -52,3 +52,17 @@ test('SEARCH_KEYWORD secret takes precedence over the file; empty secret falls b
     await assert.rejects(loadSearchKeyword(filePath, { SEARCH_KEYWORD: 'a\nb' }), /exactly one line/);
   });
 });
+
+test('several comma-separated terms are accepted, with per-term and total limits', async () => {
+  await withKeywordFile('word1, Word 2 ,word3\n', async (filePath) => {
+    assert.equal(await loadSearchKeyword(filePath), 'word1, Word 2 ,word3');
+    await writeFile(filePath, `${'a'.repeat(80)},${'b'.repeat(80)}`, 'utf8');
+    assert.equal((await loadSearchKeyword(filePath)).length, 161);
+    await writeFile(filePath, `ok,${'x'.repeat(81)}`, 'utf8');
+    await assert.rejects(loadSearchKeyword(filePath), /Each search term must be 80/);
+    await writeFile(filePath, Array.from({ length: 11 }, (_, i) => `t${i}`).join(','), 'utf8');
+    await assert.rejects(loadSearchKeyword(filePath), /at most 10/);
+    await writeFile(filePath, Array.from({ length: 9 }, (_, i) => String(i).repeat(50)).join(','), 'utf8');
+    await assert.rejects(loadSearchKeyword(filePath), /total 400 characters/);
+  });
+});

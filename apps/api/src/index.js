@@ -13,6 +13,7 @@ import {
   listCatalogItems,
   recordFirstClickAndGetShareUrl,
   requestEarlyDeletion,
+  requestDeleteAll,
 } from './repositories/catalog-repository.js';
 import { loadThumbnail, thumbnailBackend, thumbnailStorageReady } from './lib/thumbnail-store.js';
 import { handleInternalCollector, handleInternalThumbnailUpload } from './services/internal-collector.js';
@@ -107,6 +108,34 @@ async function handleDeleteItem(request, env, itemId) {
   }
 }
 
+async function handleDeleteAll(request, env) {
+  if (request.method !== 'POST') {
+    return errorResponse('method_not_allowed', 'Deleting everything requires POST.', 405, { Allow: 'POST' });
+  }
+  if (!isTrustedMutationOrigin(request, env)) {
+    return errorResponse('origin_forbidden', 'Deleting everything must originate from the configured application.', 403);
+  }
+  if (!hasDatabase(env)) {
+    return errorResponse('database_unavailable', 'Database binding is not configured.', 503);
+  }
+  const auth = await authenticateRequest(request, env);
+  if (!auth.ok) return errorResponse(auth.code, 'Authentication is required.', auth.status);
+
+  // A deliberate confirmation token keeps a stray POST from wiping the catalog.
+  let body = null;
+  try { body = await request.json(); } catch { /* handled below */ }
+  if (body?.confirm !== 'delete-all') {
+    return errorResponse('confirmation_required', 'Send {"confirm":"delete-all"} to delete every video.', 400);
+  }
+
+  try {
+    const scheduled = await requestDeleteAll(env.DB);
+    return jsonResponse({ data: { scheduled, status: 'deleting' } }, 202);
+  } catch {
+    return errorResponse('delete_failed', 'Could not delete the catalog.', 503);
+  }
+}
+
 async function handleThumbnail(request, env, itemId, corsHeaders) {
   if (!thumbnailStorageReady(env)) {
     return applyCors(errorResponse('thumbnail_storage_unavailable', 'Thumbnail storage is not configured.', 503), corsHeaders);
@@ -150,6 +179,7 @@ async function handleApi(request, env) {
 
   const openMatch = pathname.match(/^\/api\/catalog\/([a-f0-9]{32})\/open$/u);
   if (openMatch) return handleOpenItem(request, env, openMatch[1]);
+  if (pathname === '/api/catalog/delete-all') return handleDeleteAll(request, env);
   const deleteMatch = pathname.match(/^\/api\/catalog\/([a-f0-9]{32})\/delete$/u);
   if (deleteMatch) return handleDeleteItem(request, env, deleteMatch[1]);
   if (pathname === '/api/login') return handleLogin(request, env);
@@ -238,8 +268,13 @@ async function handleApi(request, env) {
     if (!Object.hasOwn(CATALOG_ORDERS, order)) {
       return applyCors(errorResponse('invalid_order', 'order must be recent, oldest, longest or shortest.', 400), corsHeaders);
     }
+    const hideOpenedParam = searchParams.get('hideOpened');
+    if (hideOpenedParam !== null && hideOpenedParam !== '1' && hideOpenedParam !== '0') {
+      return applyCors(errorResponse('invalid_hide_opened', 'hideOpened must be 0 or 1.', 400), corsHeaders);
+    }
     try {
       const page = await listCatalogItems(env.DB, {
+        hideOpened: hideOpenedParam === '1',
         limit,
         cursor: searchParams.get('cursor'),
         query,

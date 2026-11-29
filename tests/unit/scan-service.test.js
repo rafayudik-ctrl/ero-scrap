@@ -369,3 +369,37 @@ test('scan is partial when a later page fails, and rejects an invalid page depth
     }
   });
 });
+
+test('scan matches ANY of several comma-separated terms and re-checks when the list changes', async () => {
+  await withKeyword('nothing-matches, needle', async (keywordFilePath) => {
+    const repository = new FakeRepository();
+    const make = () => new ScanService({
+      sourceClient: {
+        async fetchNewPage(pageNumber) { return pageNumber === 1 ? listingPage1 : '<div id="albums"></div>'; },
+        async fetchAlbum(url) { return albumPages.get(new URL(url).pathname); },
+      },
+      repository,
+      keywordFilePath,
+      listingPages: 2,
+      logger: { info() {}, warn() {} },
+    });
+    const first = await make().runOnce();
+    assert.ok(first.matchingPosts > 0, 'the second term must match');
+    // Same terms in another order: nothing is inspected again.
+    const fetched = [];
+    await writeFile(keywordFilePath, 'needle,nothing-matches', 'utf8');
+    const again = new ScanService({
+      sourceClient: {
+        async fetchNewPage(pageNumber) { return pageNumber === 1 ? listingPage1 : '<div id="albums"></div>'; },
+        async fetchAlbum(url) { fetched.push(url); return albumPages.get(new URL(url).pathname); },
+      },
+      repository, keywordFilePath, listingPages: 2, logger: { info() {}, warn() {} },
+    });
+    await again.runOnce();
+    assert.equal(fetched.length, 0);
+    // A new term changes the identity, so albums are looked at again.
+    await writeFile(keywordFilePath, 'needle,nothing-matches,third', 'utf8');
+    await again.runOnce();
+    assert.ok(fetched.length > 0);
+  });
+});

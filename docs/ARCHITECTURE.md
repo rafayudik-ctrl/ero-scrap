@@ -1,4 +1,4 @@
-# Arquitetura atual — Ero-Scrap 0.5.5
+# Arquitetura atual — Ero-Scrap 0.5.7
 
 ## Objetivo
 

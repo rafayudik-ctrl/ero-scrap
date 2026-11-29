@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSqliteD1 } from '../helpers/sqlite-d1.js';
 import { CollectorRepository } from '../../apps/api/src/repositories/collector-repository.js';
-import { listCatalogItems, requestEarlyDeletion, CATALOG_ORDERS } from '../../apps/api/src/repositories/catalog-repository.js';
+import { listCatalogItems, requestEarlyDeletion, requestDeleteAll, CATALOG_ORDERS } from '../../apps/api/src/repositories/catalog-repository.js';
 import worker from '../../apps/api/src/index.js';
 import { resolveUnopenedDays, isValidUnopenedExpiry } from '../../packages/config/src/retention-days.js';
 import { loadRunnerConfig } from '../../apps/runner/src/config/env.js';
@@ -128,4 +128,67 @@ test('lowering the retention also shortens videos already stored, once a day, an
   assert.equal(Date.parse(expiry(old)) - Date.parse(uploaded(old)), 4 * DAY);
   assert.ok(Date.parse(expiry(opened)) - Date.parse(uploaded(opened)) > 4 * DAY - 1); // keeps its own 24 h rule
   assert.equal(Date.parse(expiry(fresh)) - Date.parse(uploaded(fresh)), 4 * DAY - 3600_000 + 3600_000);
+});
+
+test('hideOpened lists only videos never opened, across pages, keeping the index usable', async () => {
+  const db = createSqliteD1();
+  seedVideo(db, { n: 1, discoveredAgoMs: 4 * 3600_000, durationMs: 1000 });
+  seedVideo(db, { n: 2, discoveredAgoMs: 3 * 3600_000, durationMs: 1000, status: 'clicked', clicked: true });
+  seedVideo(db, { n: 3, discoveredAgoMs: 2 * 3600_000, durationMs: 1000 });
+  seedVideo(db, { n: 4, discoveredAgoMs: 1 * 3600_000, durationMs: 1000, status: 'clicked', clicked: true });
+  assert.deepEqual(await titles(db, {}), ['Video 4', 'Video 3', 'Video 2', 'Video 1']);
+  assert.deepEqual(await titles(db, { hideOpened: true }), ['Video 3', 'Video 1']);
+  assert.deepEqual(await titles(db, { hideOpened: true, order: 'oldest' }), ['Video 1', 'Video 3']);
+});
+
+test('delete-all expires every catalog video in one statement and leaves the rest to retention', async () => {
+  const db = createSqliteD1();
+  const a = seedVideo(db, { n: 1, discoveredAgoMs: 3600_000, durationMs: 1000 });
+  const b = seedVideo(db, { n: 2, discoveredAgoMs: 3600_000, durationMs: 1000, status: 'clicked', clicked: true });
+  seedVideo(db, { n: 3, discoveredAgoMs: 3600_000, durationMs: 1000, status: 'delete_pending' });
+  assert.equal(await requestDeleteAll(db), 2);
+  assert.equal(await requestDeleteAll(db), 0);
+  assert.equal((await listCatalogItems(db, { limit: 10 })).items.length, 0);
+  const due = JSON.stringify(await new CollectorRepository(db).claimDueDeletionJobs({ now: new Date().toISOString(), limit: 10 }));
+  assert.ok(due.includes(a) && due.includes(b));
+});
+
+test('delete-all endpoint needs POST, trusted Origin, a session and an explicit confirmation; hideOpened is validated', async () => {
+  const db = createSqliteD1();
+  seedVideo(db, { n: 1, discoveredAgoMs: 3600_000, durationMs: 1000 });
+  const env = { DB: db, APP_ENV: 'development', AUTH_MODE: 'access', ACCESS_DEV_BYPASS: 'true', WEB_ORIGIN: 'https://site.example' };
+  const send = (method, headers, body, e = env) => worker.fetch(new Request('https://site.example/api/catalog/delete-all', {
+    method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+  }), e);
+  const origin = { Origin: 'https://site.example' };
+  assert.equal((await send('GET', {})).status, 405);
+  assert.equal((await send('POST', { Origin: 'https://evil.example' }, { confirm: 'delete-all' })).status, 403);
+  assert.equal((await send('POST', origin, { confirm: 'delete-all' })).status, 401);
+
+  const open = { ...env, DEV_AUTH_BYPASS: 'true' };
+  assert.equal((await send('POST', origin, {}, open)).status, 400);
+  assert.equal((await send('POST', origin, { confirm: 'yes' }, open)).status, 400);
+  assert.equal((await listCatalogItems(db, { limit: 10 })).items.length, 1); // nothing deleted yet
+  const done = await send('POST', origin, { confirm: 'delete-all' }, open);
+  assert.equal(done.status, 202);
+  assert.deepEqual((await done.json()).data, { scheduled: 1, status: 'deleting' });
+  assert.equal((await listCatalogItems(db, { limit: 10 })).items.length, 0);
+
+  const list = (q) => worker.fetch(new Request(`https://site.example/api/catalog${q}`), open);
+  assert.equal((await list('?hideOpened=1')).status, 200);
+  assert.equal((await list('?hideOpened=0')).status, 200);
+  assert.equal((await list('?hideOpened=yes')).status, 400);
+});
+
+test('the toolbar ships both buttons and the page wires them without extra requests per card', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (path) => readFile(new URL(`../../apps/web/public/${path}`, import.meta.url), 'utf8');
+  const html = await read('index.html');
+  const js = await read('assets/js/app.js');
+  const api = await read('assets/js/api.js');
+  assert.match(html, /id="hide-opened"[^>]*aria-pressed="false"/u);
+  assert.match(html, /id="delete-all"/u);
+  assert.match(js, /hideOpened: state\.hideOpened/u);
+  assert.match(js, /APAGAR/u);
+  assert.match(api, /confirm: 'delete-all'/u);
 });

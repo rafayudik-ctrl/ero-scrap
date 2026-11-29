@@ -93,6 +93,14 @@
                 <option value="shortest">Menor duração</option>
               </select>
             </label>
+            <button class="tool-button" id="hide-opened" type="button" aria-pressed="false" title="Esconder os vídeos que você já abriu">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6.2A9.8 9.8 0 0 1 12 6c5 0 8.5 4.3 9.5 6a12 12 0 0 1-2.6 3.1M6.4 7.9C4.5 9.3 3.3 11 2.5 12c1 1.7 4.5 6 9.5 6 1.5 0 2.8-.4 4-.9"/></svg>
+              <span>Esconder vistos</span>
+            </button>
+            <button class="tool-button tool-button-danger" id="delete-all" type="button" title="Apagar todos os vídeos do catálogo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
+              <span>Apagar tudo</span>
+            </button>
             <span class="result-count" id="result-count">— itens</span>
             <button class="view-button is-active" id="view-grid" type="button" aria-label="Visualização em grade" aria-pressed="true">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>

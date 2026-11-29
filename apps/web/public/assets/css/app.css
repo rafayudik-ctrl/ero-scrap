@@ -78,6 +78,15 @@ h1, h2, h3, p { margin-top: 0; }
 .search-field input::placeholder { color: var(--text-tertiary); }
 .search-field kbd { flex: 0 0 auto; padding: 3px 5px; border: 1px solid var(--line); border-radius: 5px; color: var(--text-tertiary); font-family: var(--font-mono); font-size: 10px; }
 .toolbar-meta { display: flex; align-items: center; gap: 8px; }
+.tool-button { min-height: 34px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; transition: background .16s ease, border-color .16s ease, color .16s ease; }
+.tool-button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tool-button:hover { color: var(--text); border-color: var(--text-tertiary); }
+.tool-button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); background: var(--gold-soft); }
+.tool-button-danger:hover { color: #c0392b; border-color: #c0392b; background: rgba(192, 57, 43, .08); }
+.tool-button:disabled { cursor: wait; opacity: .6; }
+.tool-button:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
+.toolbar-meta { flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+.search-field { flex: 0 1 430px; min-width: 200px; }
 .result-count { margin-right: 9px; color: var(--text-secondary); font-size: 12px; }
 .view-button { width: 34px; height: 34px; border: 1px solid transparent; border-radius: 8px; display: grid; place-items: center; background: transparent; color: var(--text-tertiary); }
 .view-button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }

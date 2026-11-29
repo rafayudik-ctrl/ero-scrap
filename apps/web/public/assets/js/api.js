@@ -53,9 +53,10 @@ export function getCatalogStats(options) {
   return request('/api/stats', options);
 }
 
-export function getCatalogPage({ query = '', cursor = null, limit = 24, order = 'recent', signal } = {}) {
+export function getCatalogPage({ query = '', cursor = null, limit = 24, order = 'recent', hideOpened = false, signal } = {}) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (order && order !== 'recent') params.set('order', order);
+  if (hideOpened) params.set('hideOpened', '1');
   if (query) params.set('q', query);
   if (cursor) params.set('cursor', cursor);
   return request(`/api/catalog?${params}`, { signal });
@@ -106,4 +107,8 @@ export function deleteCatalogItem(itemId) {
     throw new TypeError('Invalid catalog item ID.');
   }
   return post(`/api/catalog/${encodeURIComponent(itemId)}/delete`, {});
+}
+
+export function deleteAllCatalogItems() {
+  return post('/api/catalog/delete-all', { confirm: 'delete-all' });
 }

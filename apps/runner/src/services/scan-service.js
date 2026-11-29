@@ -3,7 +3,7 @@ import { APP_CONFIG } from '../../../../packages/config/src/app.js';
 import { isCopyAuthorized } from '../../../../packages/config/src/security.js';
 import { isValidListingPage, MIN_LISTING_PAGES, MAX_LISTING_PAGES } from '../../../../packages/config/src/scan-pages.js';
 import { loadSearchKeyword } from '../../../../packages/config/src/keyword-file.js';
-import { DURATION_STATUS, evaluateDuration, matchesSingleKeyword } from '../../../../packages/domain/src/index.js';
+import { DURATION_STATUS, evaluateDuration, matchesAnyKeyword, keywordListKey } from '../../../../packages/domain/src/index.js';
 import { parseAlbumPage, parseNewListing } from '../../../../packages/source-erome/src/index.js';
 
 function mergeListingPosts(pages) {
@@ -34,7 +34,7 @@ function getErrorCode(error) {
 const PIPELINE_STATUSES = new Set(['processing', 'error', 'stored', 'clicked', 'delete_pending', 'deleted']);
 
 function evaluateVideo(post, video, keyword) {
-  const matched = matchesSingleKeyword({
+  const matched = matchesAnyKeyword({
     title: post.title,
     tags: post.tags,
     keyword,
@@ -138,7 +138,7 @@ export class ScanService {
       // per index too. So the database receives ONLY posts that match the keyword. Which
       // albums were already looked at is remembered in one small row (a single write per scan,
       // and only when something new was checked), keyed by the keyword so changing it re-checks.
-      const keywordKey = createHash('sha256').update(keyword.trim().toLowerCase()).digest('hex').slice(0, 16);
+      const keywordKey = createHash('sha256').update(keywordListKey(keyword)).digest('hex').slice(0, 16);
       const seen = new Set(await this.#repository.getSeenPosts(keywordKey));
       const pending = listingPosts.filter((post) => !seen.has(post.id)).slice(0, this.#maxInspections);
       const checked = new Set();
@@ -148,7 +148,7 @@ export class ScanService {
           const html = await this.#source.fetchAlbum(candidate.canonicalUrl);
           const inspectedAt = this.#now().toISOString();
           const parsed = parseAlbumPage(html, candidate.canonicalUrl, { inspectedAt });
-          const matched = matchesSingleKeyword({
+          const matched = matchesAnyKeyword({
             title: parsed.title || candidate.title,
             tags: parsed.tags.map((tag) => tag.name),
             keyword,
@@ -182,7 +182,7 @@ export class ScanService {
       let videosWithUnknownDuration = 0;
 
       for (const snapshot of snapshots) {
-        const matched = matchesSingleKeyword({
+        const matched = matchesAnyKeyword({
           title: snapshot.title,
           tags: snapshot.tags,
           keyword,
