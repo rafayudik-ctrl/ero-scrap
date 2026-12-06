@@ -385,6 +385,7 @@ test('scan matches ANY of several comma-separated terms and re-checks when the l
     });
     const first = await make().runOnce();
     assert.ok(first.matchingPosts > 0, 'the second term must match');
+    assert.equal(first.searchTerms, 2);
     // Same terms in another order: nothing is inspected again.
     const fetched = [];
     await writeFile(keywordFilePath, 'needle,nothing-matches', 'utf8');

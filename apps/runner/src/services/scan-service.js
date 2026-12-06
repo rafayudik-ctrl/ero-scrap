@@ -3,7 +3,7 @@ import { APP_CONFIG } from '../../../../packages/config/src/app.js';
 import { isCopyAuthorized } from '../../../../packages/config/src/security.js';
 import { isValidListingPage, MIN_LISTING_PAGES, MAX_LISTING_PAGES } from '../../../../packages/config/src/scan-pages.js';
 import { loadSearchKeyword } from '../../../../packages/config/src/keyword-file.js';
-import { DURATION_STATUS, evaluateDuration, matchesAnyKeyword, keywordListKey } from '../../../../packages/domain/src/index.js';
+import { DURATION_STATUS, evaluateDuration, matchesAnyKeyword, keywordListKey, parseKeywordList } from '../../../../packages/domain/src/index.js';
 import { parseAlbumPage, parseNewListing } from '../../../../packages/source-erome/src/index.js';
 
 function mergeListingPosts(pages) {
@@ -222,6 +222,8 @@ export class ScanService {
 
       this.#logger.info?.('[ero-scrap] metadata scan completed', {
         status,
+        // How many comma-separated terms were read (never the words: the repository is public).
+        searchTerms: parseKeywordList(keyword).length,
         pagesScanned,
         postsSeen: listingPosts.length,
         postsMatchingKeyword: matchingPosts,
@@ -238,6 +240,7 @@ export class ScanService {
       return {
         scanId,
         status,
+        searchTerms: parseKeywordList(keyword).length,
         pagesScanned,
         postsSeen: listingPosts.length,
         matchingPosts,

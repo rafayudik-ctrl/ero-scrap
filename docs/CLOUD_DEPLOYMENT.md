@@ -472,3 +472,5 @@ Na barra de ferramentas, ao lado de "Mais recentes":
 ## 23. Várias palavras-chave
 
 No secret `SEARCH_KEYWORD` (ou em `config/search-keyword.txt`) use vírgulas: `palavra1,palavra2,palavra3`. O vídeo entra se o título **ou** alguma tag contiver **qualquer** um dos termos (sem diferenciar maiúsculas e acentos). Limites: 10 termos, 80 caracteres cada, 400 no total. Ao mudar a lista, a varredura seguinte olha de novo os álbuns visíveis (até 160 por execução, o resto continua na seguinte); só reordenar não causa isso.
+
+**Conferir se a lista foi lida:** no log da varredura procure `searchTerms`. Com `palavra1,palavra2,palavra3` deve aparecer `searchTerms: 3`. Se aparecer 1, o runner está lendo outro valor: o secret `SEARCH_KEYWORD` tem prioridade sobre `config/search-keyword.txt`, então confira o valor do secret (Settings → Secrets and variables → Actions) e se o código no repositório é o da v0.5.7 ou mais nova.
