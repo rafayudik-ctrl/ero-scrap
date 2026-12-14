@@ -404,3 +404,32 @@ test('scan matches ANY of several comma-separated terms and re-checks when the l
     assert.ok(fetched.length > 0);
   });
 });
+
+test('scan reports where each accepted video stands, so a run that queued nothing is explainable', async () => {
+  await withKeyword('needle', async (keywordFilePath) => {
+    const repository = new FakeRepository();
+    const logs = [];
+    const service = new ScanService({
+      sourceClient: {
+        async fetchNewPage(pageNumber) { return pageNumber === 1 ? listingPage1 : '<div id="albums"></div>'; },
+        async fetchAlbum(url) { return albumPages.get(new URL(url).pathname); },
+      },
+      repository, keywordFilePath, listingPages: 2,
+      logger: { info(message, details) { logs.push(details); }, warn() {} },
+    });
+    const first = await service.runOnce();
+    const total = Object.values(first.candidateVideos).reduce((sum, count) => sum + count, 0);
+    assert.equal(total, first.videoCandidates);
+    assert.equal(first.candidateVideos.stored, 0);
+
+    // Later runs: the same videos are now stored, deleted or failed.
+    const videos = [...repository.details.values()].flatMap((details) => details.videos);
+    const wanted = ['stored', 'clicked', 'deleted', 'error'];
+    videos.slice(0, wanted.length).forEach((video, index) => { video.status = wanted[index]; });
+    const second = await service.runOnce();
+    const counts = second.candidateVideos;
+    assert.ok(counts.stored >= 1, 'a stored video is reported as already stored');
+    assert.equal(Object.values(counts).reduce((sum, count) => sum + count, 0), second.videoCandidates);
+    assert.deepEqual(logs.at(-1).candidateVideos, counts);
+  });
+});

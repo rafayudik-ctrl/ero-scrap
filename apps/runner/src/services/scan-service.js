@@ -180,6 +180,9 @@ export class ScanService {
       let videoCandidates = 0;
       let videosTooLong = 0;
       let videosWithUnknownDuration = 0;
+      // Where the accepted videos of matching posts stand right now, so a log
+      // line explains why a run queued nothing (see docs/CLOUD_DEPLOYMENT.md).
+      const candidateVideos = { newlyQueued: 0, waitingInQueue: 0, stored: 0, removed: 0, failed: 0, other: 0 };
 
       for (const snapshot of snapshots) {
         const matched = matchesAnyKeyword({
@@ -200,6 +203,7 @@ export class ScanService {
           if (evaluation.status === 'duration_unknown') videosWithUnknownDuration += 1;
           if (matched && (evaluation.status === 'eligible' || evaluation.status === 'copy_blocked')) {
             videoCandidates += 1;
+            candidateVideos[describeCandidateState(video.status, evaluation.status)] += 1;
           }
         }
       }
@@ -226,6 +230,7 @@ export class ScanService {
         searchTerms: parseKeywordList(keyword).length,
         pagesScanned,
         postsSeen: listingPosts.length,
+        candidateVideos,
         postsMatchingKeyword: matchingPosts,
         videosAcceptedByDuration: videoCandidates,
         videosTooLong,
@@ -243,6 +248,7 @@ export class ScanService {
         searchTerms: parseKeywordList(keyword).length,
         pagesScanned,
         postsSeen: listingPosts.length,
+        candidateVideos,
         matchingPosts,
         videoCandidates,
         videosTooLong,
@@ -267,4 +273,21 @@ export class ScanService {
       throw error;
     }
   }
+}
+
+/**
+ * Bucket for an accepted video of a matching post:
+ * newlyQueued = first time it becomes eligible (a copy job is created now);
+ * waitingInQueue = queued/processing already, or retrying after an error;
+ * stored = already in the catalog (stored or opened);
+ * removed = was stored and has been deleted/expired;
+ * failed = processing failed for good (status 'error').
+ */
+function describeCandidateState(currentStatus, evaluatedStatus) {
+  if (currentStatus === 'stored' || currentStatus === 'clicked') return 'stored';
+  if (currentStatus === 'delete_pending' || currentStatus === 'deleted') return 'removed';
+  if (currentStatus === 'processing' || (currentStatus === 'eligible' && evaluatedStatus === 'eligible')) return 'waitingInQueue';
+  if (currentStatus === 'error') return 'failed';
+  if (evaluatedStatus === 'eligible') return 'newlyQueued';
+  return 'other';
 }
