@@ -1,4 +1,4 @@
-# Estado atual — Ero-Scrap 0.5.10
+# Estado atual — Ero-Scrap 0.5.11
 
 ## Entregue em código
 

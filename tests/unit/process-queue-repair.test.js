@@ -60,3 +60,26 @@ test('repair re-opens or creates the jobs, bounded, and the videos become claima
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM job_records WHERE job_type = 'process_video'").get().n, 3);
   await assert.rejects(repo.diagnoseProcessQueue({ now: NOW, limit: 0 }), RangeError);
 });
+
+test('thousands of orphaned waiting jobs never block the queue and are removed a few per run', async () => {
+  const db = createSqliteD1();
+  const repo = new CollectorRepository(db);
+  // Old jobs whose video row is gone, with the oldest available_at (they used to be claimed first).
+  const insert = db.sqlite.prepare(`INSERT INTO job_records (id, job_type, subject_id, status, idempotency_key, payload_json, attempts, available_at, created_at, updated_at)
+                                    VALUES (?, 'process_video', ?, 'pending', ?, '{}', 0, '2026-01-01T00:00:00.000Z', ?, ?)`);
+  for (let index = 0; index < 120; index += 1) {
+    const ghost = `ffffffff${String(index).padStart(24, '0')}`;
+    insert.run(`11111111-1111-4111-8111-${String(index).padStart(12, '0')}`, ghost, `process:${ghost}`, NOW, NOW);
+  }
+  const real = seed(db, 500, { job: 'pending' });
+
+  const claimed = await repo.claimProcessVideoJobs({ now: NOW, limit: 1 });
+  assert.deepEqual(claimed.map((job) => job.assetId), [real]);
+
+  const run = await repo.diagnoseProcessQueue({ now: NOW, repair: true });
+  assert.equal(run.orphansRemoved, 25);
+  assert.equal((await repo.diagnoseProcessQueue({ now: NOW, repair: true, orphanLimit: 100 })).orphansRemoved, 95);
+  assert.equal((await repo.diagnoseProcessQueue({ now: NOW, repair: true })).orphansRemoved, 0);
+  // The healthy job was never touched.
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM job_records WHERE subject_id = ?").get(real).n, 1);
+});

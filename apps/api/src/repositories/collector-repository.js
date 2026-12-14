@@ -376,7 +376,7 @@ export class CollectorRepository {
    * job (or creates it), at most `limit` per call, so it costs nothing on a
    * healthy queue.
    */
-  async diagnoseProcessQueue({ now = new Date().toISOString(), repair = false, limit = 20 } = {}) {
+  async diagnoseProcessQueue({ now = new Date().toISOString(), repair = false, limit = 20, orphanLimit = 25 } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
       throw new RangeError('Repair limit must be between 1 and 50.');
     }
@@ -413,7 +413,26 @@ export class CollectorRepository {
       `, [now, now, now, limit]);
       repaired = Number(result?.meta?.changes ?? 0);
     }
-    return { jobs, stuck, repaired };
+    // Old waiting jobs whose video no longer exists or can no longer be copied are
+    // useless. Remove a few per call (each delete is a D1 write, so this is spread
+    // over many runs instead of one burst).
+    let orphansRemoved = 0;
+    if (repair && Number.isInteger(orphanLimit) && orphanLimit > 0) {
+      const result = await this.#db.run(`
+        DELETE FROM job_records WHERE id IN (
+          SELECT j.id FROM job_records AS j
+          WHERE j.job_type = 'process_video' AND j.status IN ('pending', 'retry')
+            AND NOT EXISTS (
+              SELECT 1 FROM video_assets AS a
+              WHERE a.id = j.subject_id AND a.status IN ('eligible', 'processing', 'error')
+                AND a.duration_ms IS NOT NULL AND a.duration_ms > 0 AND a.duration_ms <= 600000
+            )
+          LIMIT ?
+        )
+      `, [Math.min(orphanLimit, 100)]);
+      orphansRemoved = Number(result?.meta?.changes ?? 0);
+    }
+    return { jobs, stuck, repaired, orphansRemoved };
   }
 
   async claimProcessVideoJobs({ now = new Date().toISOString(), limit = 1, leaseMs = 30 * 60_000 } = {}) {
@@ -426,11 +445,17 @@ export class CollectorRepository {
       SET status = 'leased', attempts = attempts + 1, leased_at = ?,
           lease_expires_at = ?, lease_token = lower(hex(randomblob(16))), updated_at = ?
       WHERE id IN (
-        SELECT id FROM job_records
-        WHERE job_type = 'process_video'
-          AND available_at <= ?
-          AND (status IN ('pending', 'retry') OR (status = 'leased' AND lease_expires_at <= ?))
-        ORDER BY available_at ASC, id ASC
+        -- Start from the few videos that can really be copied, then look up their job
+        -- by its unique key. Old jobs whose video is gone (thousands can pile up) are
+        -- never visited, so they can no longer block the queue or cost reads.
+        SELECT j.id FROM video_assets AS a
+        INNER JOIN job_records AS j ON j.idempotency_key = 'process:' || a.id
+        WHERE a.status IN ('eligible', 'processing', 'error')
+          AND a.duration_ms IS NOT NULL AND a.duration_ms > 0 AND a.duration_ms <= 600000
+          AND j.job_type = 'process_video'
+          AND j.available_at <= ?
+          AND (j.status IN ('pending', 'retry') OR (j.status = 'leased' AND j.lease_expires_at <= ?))
+        ORDER BY j.available_at ASC, j.id ASC
         LIMIT ?
       )
       RETURNING id, subject_id, attempts, lease_token

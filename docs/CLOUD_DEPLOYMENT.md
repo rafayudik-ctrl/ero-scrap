@@ -487,3 +487,5 @@ Sintoma: o scan lista vídeos (`newlyQueued`, `waitingInQueue`), o processamento
 - `jobs.retry` alto: cópias falharam e esperam o tempo de nova tentativa (2, 4, 8… minutos, até 6 h); procure `Erome media processing failed` nos logs.
 - `jobs.dead` alto: cópias desistidas depois de 8 tentativas.
 - `stuck: 0` e nada em `pending`/`retry`: a fila está realmente vazia.
+
+**Tarefas órfãs (v0.5.11):** `jobs.pending` muito alto com vídeos novos parados indica tarefas antigas de vídeos já apagados. Elas não bloqueiam mais a fila e `orphansRemoved` mostra a limpeza gradual (25 por execução). O número de `pending` cai aos poucos, em alguns dias.
