@@ -82,6 +82,7 @@ export class EromeMediaProcessingService {
     const total = { claimed: 0, stored: 0, retried: 0, dead: 0, stale: 0, passes: 0 };
     const startedAt = clock();
     let consecutiveFailures = 0;
+    let diagnosed = false;
     for (let pass = 0; pass < maxVideos; pass += 1) {
       if (pass > 0 && clock() - startedAt >= startBudgetMs) {
         total.stoppedBy = 'time_budget';
@@ -91,12 +92,34 @@ export class EromeMediaProcessingService {
       if (result.skipped) { total.stoppedBy = result.skipped; break; }
       total.passes += 1;
       for (const key of ['claimed', 'stored', 'retried', 'dead', 'stale']) total[key] += result[key];
-      if (result.claimed === 0) { total.stoppedBy = 'queue_empty'; break; }
+      if (result.claimed === 0) {
+        // An idle queue may hide videos that are waiting without any active job.
+        // Look once per run, repair a few if needed, and try again.
+        if (!diagnosed && (await this.#diagnoseQueue()).repaired > 0) { diagnosed = true; continue; }
+        diagnosed = true;
+        total.stoppedBy = 'queue_empty';
+        break;
+      }
       consecutiveFailures = result.stored > 0 ? 0 : consecutiveFailures + 1;
       if (consecutiveFailures >= 2) { total.stoppedBy = 'repeated_failures'; break; }
     }
     this.#logger.info?.('[ero-scrap] Erome media batch completed', total);
     return total;
+  }
+
+  /**
+   * Log the copy-queue state (counts only) and re-open jobs of videos that are
+   * eligible but have no active job. Best effort: never blocks the batch.
+   */
+  async #diagnoseQueue() {
+    if (typeof this.#repository.diagnoseProcessQueue !== 'function') return { repaired: 0 };
+    try {
+      const health = await this.#repository.diagnoseProcessQueue({ repair: true, now: this.#now().toISOString() });
+      this.#logger.info?.('[ero-scrap] copy queue is idle', health);
+      return { repaired: Number(health?.repaired ?? 0) };
+    } catch {
+      return { repaired: 0 };
+    }
   }
 
   async runOnce() {

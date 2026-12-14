@@ -476,3 +476,14 @@ No secret `SEARCH_KEYWORD` (ou em `config/search-keyword.txt`) use vírgulas: `p
 **Conferir se a lista foi lida:** no log da varredura procure `searchTerms`. Com `palavra1,palavra2,palavra3` deve aparecer `searchTerms: 3`. Se aparecer 1, o runner está lendo outro valor: o secret `SEARCH_KEYWORD` tem prioridade sobre `config/search-keyword.txt`, então confira o valor do secret (Settings → Secrets and variables → Actions) e se o código no repositório é o da v0.5.7 ou mais nova.
 
 **Por que a varredura achou vídeos mas nada foi copiado?** `videosAcceptedByDuration` conta os vídeos aceitos das postagens que casam, em toda varredura em que a postagem aparece (ela fica ~30 min nas páginas). Use `candidateVideos` no mesmo log: `newlyQueued` = enfileirados agora; `stored` = já no catálogo; `waitingInQueue` = aguardando ou tentando de novo; `removed` = já apagados/expirados; `failed` = cópia falhou. A soma é igual a `videosAcceptedByDuration`.
+
+## 24. Fila de cópia parada
+
+Sintoma: o scan lista vídeos (`newlyQueued`, `waitingInQueue`), o processamento mostra `claimed: 0` e a biblioteca não cresce. Desde a v0.5.10, quando a fila fica ociosa aparece no log:
+
+`[ero-scrap] copy queue is idle { jobs: { pending, retry, leased, dead, cancelled, succeeded }, stuck, repaired }`
+
+- `stuck > 0`: havia vídeos elegíveis sem tarefa ativa; até 20 por execução são reabertos (`repaired`) e copiados na hora.
+- `jobs.retry` alto: cópias falharam e esperam o tempo de nova tentativa (2, 4, 8… minutos, até 6 h); procure `Erome media processing failed` nos logs.
+- `jobs.dead` alto: cópias desistidas depois de 8 tentativas.
+- `stuck: 0` e nada em `pending`/`retry`: a fila está realmente vazia.

@@ -184,3 +184,32 @@ test('source errors carry the HTTP status for 4xx and 5xx responses', async () =
     });
   }
 });
+
+test('an idle queue is diagnosed once, repaired videos are claimed on the next pass', async () => {
+  await withWorkspace(async ({ keywordFilePath }) => {
+    const calls = [];
+    let repaired = false;
+    const service = new EromeMediaProcessingService({
+      repository: {
+        async claimProcessVideoJobs() { calls.push('claim'); return []; },
+        async completeProcessVideoJob() {},
+        async failProcessVideoJob() {},
+        async diagnoseProcessQueue(options) {
+          calls.push(`diagnose:${options.repair}`);
+          const fixed = repaired ? 0 : 2;
+          repaired = true;
+          return { jobs: { cancelled: 2 }, stuck: fixed, repaired: fixed };
+        },
+      },
+      sourceClient: { async fetchAlbum() {} }, downloader: { async download() {} }, mediaInspector: { async inspect() {} },
+      thumbnailGenerator: { async generate() {} }, storage: { async uploadLocalFile() {} },
+      keywordFilePath,
+      logger: { info() {}, warn() {}, error() {} },
+      now: () => new Date('2026-11-01T12:00:00.000Z'),
+      authorizeCopy() {},
+    });
+    const total = await service.runBatch({ maxVideos: 3 });
+    assert.equal(total.stoppedBy, 'queue_empty');
+    assert.deepEqual(calls, ['claim', 'diagnose:true', 'claim']);
+  });
+});

@@ -366,6 +366,56 @@ export class CollectorRepository {
     }
   }
 
+  /**
+   * Read-only health of the copy queue plus an optional bounded repair.
+   *
+   * A video can sit in `eligible`/`processing` with no active copy job (the job
+   * was cancelled, ended `dead`/`succeeded`, or never created) and the unique
+   * idempotency key then stops a new job from ever being made. Such a video
+   * is never claimed and never reaches the library. The repair re-opens that
+   * job (or creates it), at most `limit` per call, so it costs nothing on a
+   * healthy queue.
+   */
+  async diagnoseProcessQueue({ now = new Date().toISOString(), repair = false, limit = 20 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      throw new RangeError('Repair limit must be between 1 and 50.');
+    }
+    const jobRows = await this.#db.query(
+      "SELECT status, COUNT(*) AS n FROM job_records WHERE job_type = 'process_video' GROUP BY status",
+    );
+    const jobs = Object.fromEntries(jobRows.map((row) => [row.status, Number(row.n)]));
+    const stuckSql = `
+      FROM video_assets AS a
+      WHERE a.status IN ('eligible', 'processing')
+        AND a.duration_ms IS NOT NULL AND a.duration_ms > 0 AND a.duration_ms <= 600000
+        AND NOT EXISTS (
+          SELECT 1 FROM job_records AS j
+          WHERE j.idempotency_key = 'process:' || a.id
+            AND j.status IN ('pending', 'retry', 'leased')
+        )`;
+    const stuck = Number((await this.#db.query(`SELECT COUNT(*) AS n ${stuckSql}`))[0]?.n ?? 0);
+    let repaired = 0;
+    if (repair && stuck > 0) {
+      const result = await this.#db.run(`
+        INSERT INTO job_records (
+          id, job_type, subject_id, status, idempotency_key, payload_json,
+          attempts, available_at, created_at, updated_at
+        )
+        SELECT lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) ||
+               '-a' || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))),
+               'process_video', a.id, 'pending', 'process:' || a.id,
+               json_object('assetId', a.id), 0, ?, ?, ?
+        ${stuckSql}
+        LIMIT ?
+        ON CONFLICT (idempotency_key) DO UPDATE SET
+          status = 'pending', attempts = 0, available_at = excluded.available_at,
+          leased_at = NULL, lease_expires_at = NULL, lease_token = NULL, updated_at = excluded.updated_at
+      `, [now, now, now, limit]);
+      repaired = Number(result?.meta?.changes ?? 0);
+    }
+    return { jobs, stuck, repaired };
+  }
+
   async claimProcessVideoJobs({ now = new Date().toISOString(), limit = 1, leaseMs = 30 * 60_000 } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 2) {
       throw new RangeError('Process-video claim limit must be between 1 and 2.');

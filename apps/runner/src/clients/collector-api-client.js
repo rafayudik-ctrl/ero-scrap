@@ -172,6 +172,10 @@ export class CollectorApiClient {
     return result.jobs;
   }
 
+  async diagnoseProcessQueue({ repair = false, now = new Date().toISOString() } = {}) {
+    return this.#command('process.diagnose', { repair, now });
+  }
+
   async completeProcessVideoJob(record) {
     return this.#command('process.complete', record);
   }

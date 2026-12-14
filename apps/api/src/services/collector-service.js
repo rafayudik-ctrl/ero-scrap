@@ -229,6 +229,12 @@ export async function executeCollectorCommand(db, operation, rawPayload, { thumb
       return { jobs: await repository.claimProcessVideoJobs({ now, limit }) };
     }
 
+    case 'process.diagnose': {
+      if (!isCopyAuthorized()) throw new TypeError('Video processing is blocked while COPY_AUTHORIZED is false.');
+      const now = requireIsoDate(payload.now, 'now');
+      return repository.diagnoseProcessQueue({ now, repair: payload.repair === true });
+    }
+
     case 'process.complete': {
       if (!isCopyAuthorized()) throw new TypeError('Video completion is blocked while COPY_AUTHORIZED is false.');
       if (typeof payload.jobId !== 'string' || !/^[a-f0-9-]{36}$/iu.test(payload.jobId)) throw new TypeError('jobId must be a UUID.');
