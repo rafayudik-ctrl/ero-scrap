@@ -88,6 +88,12 @@ async function main() {
   }
 
   const runner = createRunner();
+  // One line at exit with the D1 rows this process used (no URLs, tokens or titles), so the
+  // free allowance of 5M reads/day can be traced to the heaviest call.
+  process.once('exit', () => {
+    const usage = runner.repository.usageSummary?.();
+    if (usage && (usage.rowsRead > 0 || usage.rowsWritten > 0)) console.info('[ero-scrap] D1 usage this run', usage);
+  });
 
   if (process.argv.includes('--work-check')) {
     const now = new Date().toISOString();

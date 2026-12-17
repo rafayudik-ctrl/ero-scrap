@@ -481,7 +481,9 @@ No secret `SEARCH_KEYWORD` (ou em `config/search-keyword.txt`) use vírgulas: `p
 
 Sintoma: o scan lista vídeos (`newlyQueued`, `waitingInQueue`), o processamento mostra `claimed: 0` e a biblioteca não cresce. Desde a v0.5.10, quando a fila fica ociosa aparece no log:
 
-`[ero-scrap] copy queue is idle { jobs: { pending, retry, leased, dead, cancelled, succeeded }, stuck, repaired }`
+`[ero-scrap] copy queue is idle { jobs: { pending, retry, leased }, stuck, repaired, orphansRemoved }`
+
+Desde a v0.5.12 `jobs` conta só as tarefas em espera e para em 300 (um valor de 300 significa "pelo menos 300"); antes a contagem lia todas as tarefas já feitas e gastava ~10 mil leituras do D1 a cada execução ociosa.
 
 - `stuck > 0`: havia vídeos elegíveis sem tarefa ativa; até 20 por execução são reabertos (`repaired`) e copiados na hora.
 - `jobs.retry` alto: cópias falharam e esperam o tempo de nova tentativa (2, 4, 8… minutos, até 6 h); procure `Erome media processing failed` nos logs.
@@ -489,3 +491,24 @@ Sintoma: o scan lista vídeos (`newlyQueued`, `waitingInQueue`), o processamento
 - `stuck: 0` e nada em `pending`/`retry`: a fila está realmente vazia.
 
 **Tarefas órfãs (v0.5.11):** `jobs.pending` muito alto com vídeos novos parados indica tarefas antigas de vídeos já apagados. Elas não bloqueiam mais a fila e `orphansRemoved` mostra a limpeza gradual (25 por execução). O número de `pending` cai aos poucos, em alguns dias.
+
+## 25. Limite diário do D1 (5 milhões de leituras)
+
+O plano gratuito do D1 permite **5.000.000 de linhas lidas** e 100.000 escritas **por dia (UTC)**, e zera às 00:00 UTC (**21:00 em Brasília**). Passou disso, **toda** consulta falha até o reset: o site não carrega miniaturas e "abrir no MEGA" devolvia `open_failed`, e o runner não consegue nem varrer. Não é defeito do vídeo nem do MEGA; é só a cota. Nada se perde: o D1 volta sozinho no reset e as varreduras seguintes continuam de onde pararam.
+
+**O que mudou na v0.5.12 para gastar menos leituras**
+
+- Contagem da fila de cópia limitada (era a maior leitura fixa: ~10 mil linhas por execução ociosa).
+- Ordenação "Mais longos"/"Mais curtos" usa um índice próprio (migration 0011). Antes cada página lia o catálogo inteiro e ordenava na memória.
+- "Última verificação" usa um índice em `scan_runs` (a tabela guarda 14 dias de histórico).
+- Quando a cota acaba, o site e a API respondem `d1_quota_exceeded` com a mensagem "O limite diário gratuito do banco (D1) foi atingido… volta após 00:00 UTC (21:00 em Brasília)", em vez de `open_failed`.
+
+**Passos:** rode o workflow *Apply Cloudflare D1 migrations* (cria os dois índices; a criação lê a tabela uma vez, custo pequeno) e depois publique o Cloudflare Pages. Se o Pages for publicado antes da migration, nada quebra: a ordenação por duração apenas usa o caminho antigo, mais lento.
+
+**Medir de verdade.** Cada execução do runner agora imprime uma linha ao terminar:
+
+`[ero-scrap] D1 usage this run { rowsRead, rowsWritten, heaviest: [{ operation, calls, rowsRead, rowsWritten }, ...] }`
+
+Some `rowsRead` das execuções do dia (`scan` + `storage`) para comparar com o painel do D1. `heaviest` mostra qual operação mais lê. Se alguma passar de ~20 mil por execução, me mande a linha. Leituras feitas pelo site (você navegando) não aparecem nessa linha; o painel do D1 (*Metrics*) mostra o total.
+
+**Se ainda ficar perto do limite**, em ordem de efeito: confirme que `EXTERNAL_SCHEDULER` é `true` (senão o agendador do GitHub e o do Cloudflare disparam as duas vezes); reduza `SCAN_LISTING_PAGES` (4 → 3); passe o intervalo do cron de 15 para 20 min. Cada passo corta cerca de 25% das leituras da coleta.

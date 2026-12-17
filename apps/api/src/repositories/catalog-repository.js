@@ -22,6 +22,9 @@ export const CATALOG_ORDERS = Object.freeze({
   shortest: { column: 'a.duration_ms', direction: 'ASC', byDuration: true },
 });
 
+const DATE_INDEX = 'idx_video_assets_catalog';
+const DURATION_INDEX = 'idx_video_assets_catalog_duration';
+
 export async function listCatalogItems(db, { limit, cursor, query, order = 'recent', hideOpened = false }) {
   const sort = CATALOG_ORDERS[order];
   if (!sort) throw new RangeError('Unknown catalog order.');
@@ -69,7 +72,11 @@ export async function listCatalogItems(db, { limit, cursor, query, order = 'rece
     }
   }
 
-  const sql = `
+  // Each order is pinned to the partial index that already delivers it sorted, so a page
+  // reads about one page of rows instead of the whole catalog. Duration orders use the
+  // index from migration 0011; until it exists they fall back to the planner's choice.
+  const pinned = sort.byDuration ? DURATION_INDEX : DATE_INDEX;
+  const buildSql = (indexClause) => `
     SELECT
       a.id,
       p.title,
@@ -79,14 +86,21 @@ export async function listCatalogItems(db, { limit, cursor, query, order = 'rece
       a.expires_at,
       a.status,
       a.thumbnail_key
-    FROM video_assets a INDEXED BY idx_video_assets_catalog
+    FROM video_assets a ${indexClause}
     INNER JOIN posts p ON p.id = a.post_id
     WHERE ${conditions.join(' AND ')}
     ORDER BY ${sort.column} ${sort.direction}, a.id ${sort.direction}
     LIMIT ?
   `;
 
-  const result = await db.prepare(sql).bind(...bindings, safeLimit + 1).all();
+  let result;
+  try {
+    result = await db.prepare(buildSql(`INDEXED BY ${pinned}`)).bind(...bindings, safeLimit + 1).all();
+  } catch (error) {
+    // Only the "index not created yet" case is handled here; anything else is re-thrown.
+    if (pinned !== DURATION_INDEX || !/no such index/iu.test(String(error?.message ?? ''))) throw error;
+    result = await db.prepare(buildSql('')).bind(...bindings, safeLimit + 1).all();
+  }
   const rows = Array.isArray(result.results) ? result.results : [];
   const hasMore = rows.length > safeLimit;
   const pageRows = hasMore ? rows.slice(0, safeLimit) : rows;

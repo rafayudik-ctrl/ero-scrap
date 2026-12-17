@@ -4,6 +4,7 @@ import { authenticateRequest } from './lib/auth.js';
 import { authMode } from './lib/password-auth.js';
 import { handleLogin, handleLogout } from './services/login.js';
 import { errorResponse, getCorsHeaders, jsonResponse } from './lib/http.js';
+import { databaseFailure } from './lib/d1-limits.js';
 import {
   CATALOG_ORDERS,
   getActiveThumbnailKey,
@@ -81,8 +82,8 @@ async function handleOpenItem(request, env, itemId) {
         'X-Content-Type-Options': 'nosniff',
       },
     });
-  } catch {
-    return errorResponse('open_failed', 'Could not open this catalog item.', 503);
+  } catch (error) {
+    return databaseFailure(error, 'open_failed', 'Could not open this catalog item.');
   }
 }
 
@@ -103,8 +104,8 @@ async function handleDeleteItem(request, env, itemId) {
     const deleted = await requestEarlyDeletion(env.DB, itemId);
     if (!deleted) return errorResponse('item_unavailable', 'This item is expired, unavailable or already being deleted.', 410);
     return jsonResponse({ data: { id: itemId, status: 'deleting' } }, 202);
-  } catch {
-    return errorResponse('delete_failed', 'Could not delete this catalog item.', 503);
+  } catch (error) {
+    return databaseFailure(error, 'delete_failed', 'Could not delete this catalog item.');
   }
 }
 
@@ -131,8 +132,8 @@ async function handleDeleteAll(request, env) {
   try {
     const scheduled = await requestDeleteAll(env.DB);
     return jsonResponse({ data: { scheduled, status: 'deleting' } }, 202);
-  } catch {
-    return errorResponse('delete_failed', 'Could not delete the catalog.', 503);
+  } catch (error) {
+    return databaseFailure(error, 'delete_failed', 'Could not delete the catalog.');
   }
 }
 
@@ -164,8 +165,8 @@ async function handleThumbnail(request, env, itemId, corsHeaders) {
         'Referrer-Policy': 'no-referrer',
       },
     }), corsHeaders);
-  } catch {
-    return applyCors(errorResponse('thumbnail_read_failed', 'Could not load the thumbnail.', 503), corsHeaders);
+  } catch (error) {
+    return applyCors(databaseFailure(error, 'thumbnail_read_failed', 'Could not load the thumbnail.'), corsHeaders);
   }
 }
 
@@ -235,8 +236,8 @@ async function handleApi(request, env) {
           } : null,
         },
       }), corsHeaders);
-    } catch {
-      return applyCors(errorResponse('database_query_failed', 'Could not read system status.', 503), corsHeaders);
+    } catch (error) {
+      return applyCors(databaseFailure(error, 'database_query_failed', 'Could not read system status.'), corsHeaders);
     }
   }
 
@@ -247,8 +248,8 @@ async function handleApi(request, env) {
     try {
       const stats = await getCatalogStats(env.DB);
       return applyCors(jsonResponse({ data: stats }), corsHeaders);
-    } catch {
-      return applyCors(errorResponse('database_query_failed', 'Could not read catalog statistics.', 503), corsHeaders);
+    } catch (error) {
+      return applyCors(databaseFailure(error, 'database_query_failed', 'Could not read catalog statistics.'), corsHeaders);
     }
   }
 
@@ -287,8 +288,8 @@ async function handleApi(request, env) {
         hasMore: page.hasMore,
         nextCursor: page.nextCursor,
       } }), corsHeaders);
-    } catch {
-      return applyCors(errorResponse('database_query_failed', 'Could not read the catalog.', 503), corsHeaders);
+    } catch (error) {
+      return applyCors(databaseFailure(error, 'database_query_failed', 'Could not read the catalog.'), corsHeaders);
     }
   }
 
@@ -301,8 +302,8 @@ async function handleApi(request, env) {
       const item = await getCatalogItem(env.DB, itemMatch[1]);
       if (!item) return applyCors(errorResponse('not_found', 'Catalog item not found.', 404), corsHeaders);
       return applyCors(jsonResponse({ data: item }), corsHeaders);
-    } catch {
-      return applyCors(errorResponse('database_query_failed', 'Could not read the catalog item.', 503), corsHeaders);
+    } catch (error) {
+      return applyCors(databaseFailure(error, 'database_query_failed', 'Could not read the catalog item.'), corsHeaders);
     }
   }
 

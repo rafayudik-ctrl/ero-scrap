@@ -23,6 +23,7 @@ export class CollectorApiClient {
   #fetch;
   #accessClientId;
   #accessClientSecret;
+  #usage;
 
   constructor({ endpoint, token, accessClientId = null, accessClientSecret = null, timeoutMs = 15_000, fetchImpl = globalThis.fetch }) {
     const url = new URL(endpoint);
@@ -46,6 +47,7 @@ export class CollectorApiClient {
     if (typeof fetchImpl !== 'function') throw new TypeError('A Fetch-compatible implementation is required.');
 
     this.#endpoint = url.toString().replace(/\/$/u, '');
+    this.#usage = new Map();
     this.#token = token;
     if (Boolean(accessClientId) !== Boolean(accessClientSecret)) {
       throw new TypeError('Cloudflare Access service-token credentials must be provided together.');
@@ -54,6 +56,32 @@ export class CollectorApiClient {
     this.#fetch = fetchImpl;
     this.#accessClientId = accessClientId;
     this.#accessClientSecret = accessClientSecret;
+  }
+
+  /** Adds the D1 rows the API reported for one operation (kept per operation name). */
+  #recordUsage(operation, d1) {
+    const read = Number(d1?.rowsRead);
+    if (!Number.isFinite(read)) return;
+    const entry = this.#usage.get(operation) ?? { calls: 0, rowsRead: 0, rowsWritten: 0 };
+    entry.calls += 1;
+    entry.rowsRead += read;
+    entry.rowsWritten += Number(d1?.rowsWritten) || 0;
+    this.#usage.set(operation, entry);
+  }
+
+  /**
+   * D1 rows used by this process so far: totals plus the heaviest operations. Printed once
+   * at exit so the free-plan allowance (5M reads/day) can be traced to a concrete call.
+   */
+  usageSummary(top = 5) {
+    const byOperation = [...this.#usage.entries()]
+      .map(([operation, entry]) => ({ operation, ...entry }))
+      .sort((a, b) => b.rowsRead - a.rowsRead);
+    return {
+      rowsRead: byOperation.reduce((sum, item) => sum + item.rowsRead, 0),
+      rowsWritten: byOperation.reduce((sum, item) => sum + item.rowsWritten, 0),
+      heaviest: byOperation.slice(0, top),
+    };
   }
 
   async #command(operation, payload) {
@@ -111,6 +139,7 @@ export class CollectorApiClient {
         hint: failure.hint ? sanitizeDiagnostic(failure.hint, 200) : null,
       });
     }
+    this.#recordUsage(operation, body.d1);
     return body.data;
   }
 

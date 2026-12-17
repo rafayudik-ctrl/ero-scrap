@@ -34,7 +34,8 @@ test('queue diagnosis counts jobs and finds eligible videos without an active jo
   const report = await repo.diagnoseProcessQueue({ now: NOW });
   assert.equal(report.stuck, 3);
   assert.equal(report.repaired, 0);
-  assert.deepEqual(report.jobs, { pending: 1, retry: 1, cancelled: 1, dead: 1, succeeded: 1 });
+  // Only the waiting states are counted (bounded read cost); finished jobs are not.
+  assert.deepEqual(report.jobs, { pending: 1, retry: 1 });
   // The pending job and the retry whose backoff already passed are claimable.
   assert.equal((await repo.claimProcessVideoJobs({ now: NOW, limit: 2 })).length, 2);
 });

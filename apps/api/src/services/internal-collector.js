@@ -2,6 +2,7 @@ import { executeCollectorCommand } from './collector-service.js';
 import { isCopyAuthorized } from '../../../../packages/config/src/security.js';
 import { errorResponse, jsonResponse } from '../lib/http.js';
 import { describeError, hintFor } from '../../../../packages/config/src/diagnostics.js';
+import { meterD1 } from '../lib/d1-meter.js';
 import { saveThumbnail, thumbnailDeleter, thumbnailStorageReady } from '../lib/thumbnail-store.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -103,9 +104,11 @@ export async function handleInternalCollector(request, env) {
     return errorResponse('invalid_operation', 'An operation is required.', 400);
   }
 
+  // Rows read/written by this one operation travel back with the answer (field `d1`).
+  const { db, usage } = meterD1(env.DB);
   try {
-    const data = await executeCollectorCommand(env.DB, body.operation, body.payload, { thumbnails: thumbnailDeleter(env) });
-    return jsonResponse({ ok: true, data });
+    const data = await executeCollectorCommand(db, body.operation, body.payload, { thumbnails: thumbnailDeleter(env) });
+    return jsonResponse({ ok: true, data, d1: { rowsRead: usage.rowsRead, rowsWritten: usage.rowsWritten } });
   } catch (error) {
     const knownCode = new Set(['unknown_operation']).has(error?.code);
     const isValidation = error instanceof TypeError || error instanceof RangeError;

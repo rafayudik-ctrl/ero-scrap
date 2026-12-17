@@ -34,6 +34,9 @@ function isValidPostId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{4,64}$/u.test(value);
 }
 
+/** Upper bound of job rows read when diagnosing the copy queue (see diagnoseProcessQueue). */
+const DIAGNOSE_COUNT_CAP = 300;
+
 class D1BindingAdapter {
   #db;
 
@@ -380,9 +383,17 @@ export class CollectorRepository {
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
       throw new RangeError('Repair limit must be between 1 and 50.');
     }
-    const jobRows = await this.#db.query(
-      "SELECT status, COUNT(*) AS n FROM job_records WHERE job_type = 'process_video' GROUP BY status",
-    );
+    // Only the waiting states are counted, and only up to DIAGNOSE_COUNT_CAP rows, so this
+    // costs at most a few hundred reads however many finished jobs or orphans exist (the old
+    // GROUP BY over every process job read ~10k rows on each idle run). A value equal to the
+    // cap means "at least that many".
+    const jobRows = await this.#db.query(`
+      SELECT status, COUNT(*) AS n FROM (
+        SELECT status FROM job_records
+        WHERE job_type = 'process_video' AND status IN ('pending', 'retry', 'leased')
+        LIMIT ${DIAGNOSE_COUNT_CAP}
+      ) GROUP BY status
+    `);
     const jobs = Object.fromEntries(jobRows.map((row) => [row.status, Number(row.n)]));
     const stuckSql = `
       FROM video_assets AS a
