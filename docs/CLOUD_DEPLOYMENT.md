@@ -512,3 +512,5 @@ O plano gratuito do D1 permite **5.000.000 de linhas lidas** e 100.000 escritas 
 Some `rowsRead` das execuções do dia (`scan` + `storage`) para comparar com o painel do D1. `heaviest` mostra qual operação mais lê. Se alguma passar de ~20 mil por execução, me mande a linha. Leituras feitas pelo site (você navegando) não aparecem nessa linha; o painel do D1 (*Metrics*) mostra o total.
 
 **Se ainda ficar perto do limite**, em ordem de efeito: confirme que `EXTERNAL_SCHEDULER` é `true` (senão o agendador do GitHub e o do Cloudflare disparam as duas vezes); reduza `SCAN_LISTING_PAGES` (4 → 3); passe o intervalo do cron de 15 para 20 min. Cada passo corta cerca de 25% das leituras da coleta.
+
+**v0.5.13:** a linha `D1 usage` apontou `process.claim` com ~24 mil leituras por chamada: vídeos com cópia desistida ficavam em `error` e eram relidos a cada pedido. Agora viram `copy_blocked` (migration 0012). Depois de aplicar, `process.claim` deve ficar abaixo de ~1 mil por chamada.

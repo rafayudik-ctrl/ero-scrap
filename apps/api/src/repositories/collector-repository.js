@@ -575,11 +575,13 @@ export class CollectorRepository {
     const availableAt = new Date(Date.parse(now) + delayMinutes * 60_000).toISOString();
     const result = await this.#db.batch([
       {
-        sql: `UPDATE video_assets SET status = 'error', attempts = ?, last_error_code = ?, updated_at = ?
+        // A video whose job is dead leaves the claimable set ('copy_blocked'): otherwise it
+        // stays in the processing index for days and every claim re-reads it.
+        sql: `UPDATE video_assets SET status = ?, attempts = ?, last_error_code = ?, updated_at = ?
               WHERE id = ? AND status = 'processing'
                 AND EXISTS (SELECT 1 FROM job_records WHERE id = ? AND subject_id = ?
                   AND job_type = 'process_video' AND status = 'leased' AND lease_token = ?)`,
-        params: [safeAttempts, errorCode, now, assetId, jobId, assetId, leaseToken],
+        params: [dead ? 'copy_blocked' : 'error', safeAttempts, errorCode, now, assetId, jobId, assetId, leaseToken],
       },
       {
         sql: `UPDATE job_records

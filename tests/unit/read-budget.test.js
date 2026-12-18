@@ -149,3 +149,21 @@ test('the latest scan is read through the started_at index', () => {
   assert.match(plan, /idx_scan_runs_started/u);
   assert.doesNotMatch(plan, /TEMP B-TREE/u);
 });
+
+test('a dead copy job releases its video from the claimable set; failed-but-retrying ones stay', async () => {
+  const db = createSqliteD1();
+  const repo = new CollectorRepository(db);
+  seedStored(db, 2);
+  db.sqlite.exec("UPDATE video_assets SET status = 'processing', uploaded_at = NULL, expires_at = NULL");
+  const ins = db.sqlite.prepare(`INSERT INTO job_records (id, job_type, subject_id, status, idempotency_key, payload_json, attempts, available_at, lease_token, leased_at, lease_expires_at, created_at, updated_at)
+    VALUES (?, 'process_video', ?, 'leased', ?, '{}', ?, ?, ?, ?, ?, ?, ?)`);
+  const a = String(0).padStart(32, '0'); const b = String(1).padStart(32, '0');
+  const tok = 'a'.repeat(32);
+  ins.run('00000000-0000-4000-8000-000000000001', a, `process:${a}`, 8, NOW, tok, NOW, FUTURE, NOW, NOW);
+  ins.run('00000000-0000-4000-8000-000000000002', b, `process:${b}`, 1, NOW, tok, NOW, FUTURE, NOW, NOW);
+  await repo.failProcessVideoJob({ jobId: '00000000-0000-4000-8000-000000000001', assetId: a, leaseToken: tok, attempts: 8, errorCode: 'x', now: NOW });
+  await repo.failProcessVideoJob({ jobId: '00000000-0000-4000-8000-000000000002', assetId: b, leaseToken: tok, attempts: 1, errorCode: 'x', now: NOW });
+  const status = (id) => db.sqlite.prepare('SELECT status FROM video_assets WHERE id = ?').get(id).status;
+  assert.equal(status(a), 'copy_blocked');
+  assert.equal(status(b), 'error');
+});
