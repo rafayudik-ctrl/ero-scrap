@@ -78,8 +78,8 @@ test('thousands of orphaned waiting jobs never block the queue and are removed a
   assert.deepEqual(claimed.map((job) => job.assetId), [real]);
 
   const run = await repo.diagnoseProcessQueue({ now: NOW, repair: true });
-  assert.equal(run.orphansRemoved, 25);
-  assert.equal((await repo.diagnoseProcessQueue({ now: NOW, repair: true, orphanLimit: 100 })).orphansRemoved, 95);
+  assert.equal(run.orphansRemoved, 100);
+  assert.equal((await repo.diagnoseProcessQueue({ now: NOW, repair: true })).orphansRemoved, 20);
   assert.equal((await repo.diagnoseProcessQueue({ now: NOW, repair: true })).orphansRemoved, 0);
   // The healthy job was never touched.
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM job_records WHERE subject_id = ?").get(real).n, 1);

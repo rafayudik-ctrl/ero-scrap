@@ -167,3 +167,38 @@ test('a dead copy job releases its video from the claimable set; failed-but-retr
   assert.equal(status(a), 'copy_blocked');
   assert.equal(status(b), 'error');
 });
+
+test('claim cost does not grow with the backlog: it stops at LIMIT through the due index', async () => {
+  const db = createSqliteD1();
+  const repo = new CollectorRepository(db);
+  seedStored(db, 400);
+  db.sqlite.exec("UPDATE video_assets SET status = 'eligible', uploaded_at = NULL, expires_at = NULL, duration_ms = 60000");
+  const ins = db.sqlite.prepare(`INSERT INTO job_records (id, job_type, subject_id, status, idempotency_key, payload_json, attempts, available_at, created_at, updated_at)
+    VALUES (?, 'process_video', ?, 'pending', ?, '{}', 0, ?, ?, ?)`);
+  for (let i = 0; i < 400; i += 1) {
+    const id = String(i).padStart(32, '0');
+    const at = new Date(Date.parse(NOW) - (400 - i) * 60_000).toISOString(); // job 399 is the newest
+    ins.run(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, id, `process:${id}`, at, at, at);
+  }
+  db.log.length = 0;
+  const claimed = await repo.claimProcessVideoJobs({ now: NOW, limit: 1 });
+  assert.equal(claimed[0].assetId, String(399).padStart(32, '0'), 'newest waiting job first');
+  const claim = db.log.find((entry) => /UPDATE job_records/u.test(entry.sql));
+  assert.match(claim.sql, /idx_jobs_process_due/u);
+  const inner = claim.sql.slice(claim.sql.indexOf('SELECT j.id'), claim.sql.indexOf('RETURNING'));
+  const plan = db.sqlite.prepare(`EXPLAIN QUERY PLAN ${inner.replace(/\)\s*$/u, '')}`).all(NOW, '2026-12-01T00:00:00.000Z', NOW, 1).map((row) => row.detail).join(' | ');
+  assert.match(plan, /idx_jobs_process_due/u);
+  assert.doesNotMatch(plan, /TEMP B-TREE/u);
+});
+
+test('claim falls back to the old query before migration 0013', async () => {
+  const db = createSqliteD1();
+  const repo = new CollectorRepository(db);
+  seedStored(db, 1);
+  db.sqlite.exec("UPDATE video_assets SET status = 'eligible', uploaded_at = NULL, expires_at = NULL, duration_ms = 60000");
+  const id = String(0).padStart(32, '0');
+  db.sqlite.prepare(`INSERT INTO job_records (id, job_type, subject_id, status, idempotency_key, payload_json, attempts, available_at, created_at, updated_at)
+    VALUES ('00000000-0000-4000-8000-000000000001', 'process_video', ?, 'pending', ?, '{}', 0, ?, ?, ?)`).run(id, `process:${id}`, NOW, NOW, NOW);
+  db.sqlite.exec('DROP INDEX idx_jobs_process_due');
+  assert.equal((await repo.claimProcessVideoJobs({ now: NOW, limit: 1 })).length, 1);
+});

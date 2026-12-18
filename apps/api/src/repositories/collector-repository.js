@@ -37,6 +37,9 @@ function isValidPostId(value) {
 /** Upper bound of job rows read when diagnosing the copy queue (see diagnoseProcessQueue). */
 const DIAGNOSE_COUNT_CAP = 300;
 
+/** Waiting copy jobs older than this are stale: never claimed, deleted by the diagnosis. */
+const CLAIM_WINDOW_MS = 5 * 24 * 60 * 60_000;
+
 class D1BindingAdapter {
   #db;
 
@@ -379,7 +382,7 @@ export class CollectorRepository {
    * job (or creates it), at most `limit` per call, so it costs nothing on a
    * healthy queue.
    */
-  async diagnoseProcessQueue({ now = new Date().toISOString(), repair = false, limit = 20, orphanLimit = 25 } = {}) {
+  async diagnoseProcessQueue({ now = new Date().toISOString(), repair = false, limit = 20, orphanLimit = 100 } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
       throw new RangeError('Repair limit must be between 1 and 50.');
     }
@@ -424,23 +427,22 @@ export class CollectorRepository {
       `, [now, now, now, limit]);
       repaired = Number(result?.meta?.changes ?? 0);
     }
-    // Old waiting jobs whose video no longer exists or can no longer be copied are
-    // useless. Remove a few per call (each delete is a D1 write, so this is spread
-    // over many runs instead of one burst).
+    // Waiting jobs older than the claim window are never claimed again (their posts are long
+    // gone; thousands piled up before v0.5.11). Delete a few per call by due time, a cheap
+    // index range, instead of checking each one against its video. Each delete is a D1
+    // write, so the cleanup is spread over many runs. A video that still needs copying gets
+    // a fresh job from the repair step above.
     let orphansRemoved = 0;
     if (repair && Number.isInteger(orphanLimit) && orphanLimit > 0) {
+      const cutoff = new Date(Date.parse(now) - CLAIM_WINDOW_MS).toISOString();
       const result = await this.#db.run(`
         DELETE FROM job_records WHERE id IN (
-          SELECT j.id FROM job_records AS j
-          WHERE j.job_type = 'process_video' AND j.status IN ('pending', 'retry')
-            AND NOT EXISTS (
-              SELECT 1 FROM video_assets AS a
-              WHERE a.id = j.subject_id AND a.status IN ('eligible', 'processing', 'error')
-                AND a.duration_ms IS NOT NULL AND a.duration_ms > 0 AND a.duration_ms <= 600000
-            )
+          SELECT id FROM job_records
+          WHERE job_type = 'process_video' AND status IN ('pending', 'retry', 'leased')
+            AND status <> 'leased' AND available_at < ?
           LIMIT ?
         )
-      `, [Math.min(orphanLimit, 100)]);
+      `, [cutoff, Math.min(orphanLimit, 100)]);
       orphansRemoved = Number(result?.meta?.changes ?? 0);
     }
     return { jobs, stuck, repaired, orphansRemoved };
@@ -451,14 +453,35 @@ export class CollectorRepository {
       throw new RangeError('Process-video claim limit must be between 1 and 2.');
     }
     const leaseUntil = new Date(Date.parse(now) + leaseMs).toISOString();
-    const claimed = await this.#db.query(`
+    const cutoff = new Date(Date.parse(now) - CLAIM_WINDOW_MS).toISOString();
+    const claimWith = (candidates, params) => this.#db.query(`
       UPDATE job_records
       SET status = 'leased', attempts = attempts + 1, leased_at = ?,
           lease_expires_at = ?, lease_token = lower(hex(randomblob(16))), updated_at = ?
-      WHERE id IN (
-        -- Start from the few videos that can really be copied, then look up their job
-        -- by its unique key. Old jobs whose video is gone (thousands can pile up) are
-        -- never visited, so they can no longer block the queue or cost reads.
+      WHERE id IN (${candidates})
+      RETURNING id, subject_id, attempts, lease_token
+    `, [now, leaseUntil, now, ...params]);
+
+    let claimed;
+    try {
+      // Walks the waiting jobs newest first through idx_jobs_process_due and stops at LIMIT,
+      // so the cost does not grow with the backlog. Newest first because old jobs are the
+      // ones whose post is already gone (HTTP 410). Jobs older than the window are skipped.
+      // CROSS JOIN fixes the order: job first, then its video by primary key.
+      claimed = await claimWith(`
+        SELECT j.id FROM job_records AS j INDEXED BY idx_jobs_process_due
+        CROSS JOIN video_assets AS a ON a.id = j.subject_id
+        WHERE j.job_type = 'process_video' AND j.status IN ('pending', 'retry', 'leased')
+          AND j.available_at <= ? AND j.available_at >= ?
+          AND (j.status <> 'leased' OR j.lease_expires_at <= ?)
+          AND a.status IN ('eligible', 'processing', 'error')
+          AND a.duration_ms IS NOT NULL AND a.duration_ms > 0 AND a.duration_ms <= 600000
+        ORDER BY j.available_at DESC, j.id DESC
+        LIMIT ?`, [now, cutoff, now, limit]);
+    } catch (error) {
+      // Migration 0013 not applied yet: use the video-driven query (reads more, same result).
+      if (!/no such index/iu.test(String(error?.message ?? ''))) throw error;
+      claimed = await claimWith(`
         SELECT j.id FROM video_assets AS a
         INNER JOIN job_records AS j ON j.idempotency_key = 'process:' || a.id
         WHERE a.status IN ('eligible', 'processing', 'error')
@@ -467,10 +490,8 @@ export class CollectorRepository {
           AND j.available_at <= ?
           AND (j.status IN ('pending', 'retry') OR (j.status = 'leased' AND j.lease_expires_at <= ?))
         ORDER BY j.available_at ASC, j.id ASC
-        LIMIT ?
-      )
-      RETURNING id, subject_id, attempts, lease_token
-    `, [now, leaseUntil, now, now, now, limit]);
+        LIMIT ?`, [now, now, limit]);
+    }
 
     if (claimed.length === 0) return [];
     const assetIds = claimed.map((job) => job.subject_id).filter((id) => typeof id === 'string');
