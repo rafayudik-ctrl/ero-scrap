@@ -21,7 +21,7 @@ export const APP_CONFIG = Object.freeze({
     durationMatchToleranceMs: 2_000,
     // Videos handled per workflow run, one at a time. No new video is started
     // after 20 minutes so the 35-minute step limit is never the normal exit.
-    maxVideosPerRun: 4,
+    maxVideosPerRun: 6,
     startBudgetMs: 20 * 60 * 1000,
   }),
   retention: Object.freeze({
